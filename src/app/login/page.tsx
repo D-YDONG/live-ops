@@ -4,8 +4,15 @@ import { useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
 import { useRouter } from 'next/navigation'
 
+// 手机号作为账号名：内部换算成不可投递的占位邮箱，用户全程只看到手机号
+const PHONE_DOMAIN = 'phone.example.com'
+
+function phoneToEmail(phone: string) {
+  return `${phone}@${PHONE_DOMAIN}`
+}
+
 export default function LoginPage() {
-  const [email, setEmail] = useState('')
+  const [phone, setPhone] = useState('')
   const [password, setPassword] = useState('')
   const [isSignUp, setIsSignUp] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -15,20 +22,35 @@ export default function LoginPage() {
 
   const handleAuth = async (e: React.FormEvent) => {
     e.preventDefault()
-    setLoading(true)
     setMessage('')
 
+    if (!/^1[3-9]\d{9}$/.test(phone)) {
+      setMessage('请输入 11 位有效手机号')
+      return
+    }
+    if (password.length < 6) {
+      setMessage('密码至少 6 位')
+      return
+    }
+
+    setLoading(true)
     try {
       if (isSignUp) {
-        const { error } = await supabase.auth.signUp({
-          email,
+        const { data, error } = await supabase.auth.signUp({
+          email: phoneToEmail(phone),
           password,
         })
         if (error) throw error
-        setMessage('注册成功！请检查邮箱完成验证。')
+        if (data.session) {
+          router.push('/spots')
+          router.refresh()
+        } else {
+          setMessage('注册成功，请直接登录。')
+          setIsSignUp(false)
+        }
       } else {
         const { error } = await supabase.auth.signInWithPassword({
-          email,
+          email: phoneToEmail(phone),
           password,
         })
         if (error) throw error
@@ -36,7 +58,14 @@ export default function LoginPage() {
         router.refresh()
       }
     } catch (error: any) {
-      setMessage(error.message || '操作失败，请重试')
+      const raw = error?.message || ''
+      if (raw.includes('already registered') || raw.includes('already been registered')) {
+        setMessage('该手机号已注册，请直接登录')
+      } else if (raw.includes('Invalid login credentials')) {
+        setMessage('手机号或密码不正确')
+      } else {
+        setMessage(raw || '操作失败，请重试')
+      }
     } finally {
       setLoading(false)
     }
@@ -46,9 +75,7 @@ export default function LoginPage() {
     <div className="min-h-screen flex items-center justify-center bg-gray-50">
       <div className="max-w-md w-full space-y-8 p-8 bg-white rounded-lg shadow">
         <div>
-          <h2 className="text-center text-3xl font-bold text-gray-900">
-            直播运营台
-          </h2>
+          <h2 className="text-center text-3xl font-bold text-gray-900">直播运营台</h2>
           <p className="mt-2 text-center text-sm text-gray-600">
             {isSignUp ? '创建你的账号' : '登录你的账号'}
           </p>
@@ -56,18 +83,21 @@ export default function LoginPage() {
         <form className="mt-8 space-y-6" onSubmit={handleAuth}>
           <div className="space-y-4">
             <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700">
-                邮箱
+              <label htmlFor="phone" className="block text-sm font-medium text-gray-700">
+                手机号
               </label>
               <input
-                id="email"
-                name="email"
-                type="email"
+                id="phone"
+                name="phone"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="tel"
                 required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                maxLength={11}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value.replace(/\D/g, ''))}
                 className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-                placeholder="you@example.com"
+                placeholder="11 位手机号"
               />
             </div>
             <div>
@@ -89,9 +119,7 @@ export default function LoginPage() {
           </div>
 
           {message && (
-            <div className={`text-sm ${message.includes('成功') ? 'text-green-600' : 'text-red-600'}`}>
-              {message}
-            </div>
+            <div className="text-sm text-red-600">{message}</div>
           )}
 
           <div>
@@ -107,7 +135,10 @@ export default function LoginPage() {
           <div className="text-center">
             <button
               type="button"
-              onClick={() => setIsSignUp(!isSignUp)}
+              onClick={() => {
+                setIsSignUp(!isSignUp)
+                setMessage('')
+              }}
               className="text-sm text-blue-600 hover:text-blue-500"
             >
               {isSignUp ? '已有账号？去登录' : '没有账号？去注册'}
